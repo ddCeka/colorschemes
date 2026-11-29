@@ -1,0 +1,55 @@
+name: Sync Upstream Color Schemes
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12 * * 1" # Run every Monday at 12:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  sync-upstream:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout fork repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream changes
+        run: |
+          git remote add upstream https://github.com/mbadolato/iTerm2-Color-Schemes.git
+          git fetch upstream master
+
+      - name: Selectively sync schemes, yaml, requirements, and tools
+        run: |
+          git checkout upstream/master -- schemes yaml requirements.txt
+
+          # Preserve custom tools/gen.py
+          cp tools/gen.py /tmp/gen.py.custom
+          git checkout upstream/master -- tools
+          cp /tmp/gen.py.custom tools/gen.py
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y libjpeg-dev
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Regenerate target terminal themes
+        run: |
+          cd tools
+          python gen.py -t termux vim vscode windowsterminal xfce4terminal
+
+      - name: Commit and push synced changes
+        uses: stefanzweifel/git-auto-commit-action@v6
+        with:
+          commit_message: "Sync upstream color schemes and regenerate themes"
