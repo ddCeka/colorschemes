@@ -1,0 +1,189 @@
+name: Create Terminal Themes Release
+
+on:
+  schedule:
+    - cron: "0 15 * * 1" # Run every Monday at 15:00 UTC
+  workflow_dispatch: # Allows manual triggering
+    inputs:
+      release_name:
+        description: "Custom release name (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up variables
+        id: vars
+        run: |
+          TIMESTAMP=$(date '+%Y%m%d-%H%M%S')
+          SHORT_SHA=${GITHUB_SHA::7}
+
+          echo "tag_name=release-$TIMESTAMP-$SHORT_SHA" >> $GITHUB_OUTPUT
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.release_name }}" ]; then
+            echo "release_name=${{ github.event.inputs.release_name }}" >> $GITHUB_OUTPUT
+          else
+            echo "release_name=Terminal Themes - $(date +'%Y%m%d')" >> $GITHUB_OUTPUT
+          fi
+
+          echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
+          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+
+      - name: Check for changes since last release
+        id: changes
+        run: |
+          LAST_TAG=$(git tag --list 'release-*' --sort=-creatordate | head -n 1)
+          echo "Latest release tag: $LAST_TAG"
+
+          if [ -z "$LAST_TAG" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$LAST_TAG"..HEAD | wc -l)
+          echo "Changed files count: $CHANGED"
+
+          if [ "$CHANGED" -gt 0 ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Check for existing release and clean up if needed
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || echo "No existing 'latest' release to delete"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create release archives
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          [ -d schemes ] && mv schemes iterm2
+          ALL_DIRS=($(find . -maxdepth 1 -type d -name '[a-zA-Z]*' ! -name '.*' ! -name 'tools' ! -name 'releases' | sed 's|./||' | sort))
+          mkdir -p releases
+
+          for dir in "${ALL_DIRS[@]}"; do
+            if [ -d "$dir" ]; then
+              file_count=$(find "$dir" -type f | wc -l)
+              if [ "$file_count" -gt 0 ]; then
+                echo "Creating archive for $dir ($file_count files)..."
+                tar -czf "releases/${dir}-themes.tgz" "$dir"
+                7z a "releases/${dir}-themes.7z" "$dir"
+                echo "✓ Created archives for $dir"
+              else
+                echo "⚠️ Skipping empty directory: $dir"
+              fi
+            fi
+          done
+
+          echo "Creating complete archive..."
+          tar -czf "releases/all-terminal-themes.tgz" "${ALL_DIRS[@]}"
+          7z a "releases/all-terminal-themes.7z" "${ALL_DIRS[@]}"
+          echo "✓ Created complete archives"
+
+          ls -la releases/
+
+      - name: Generate release notes
+        if: steps.changes.outputs.changed == 'true'
+        id: release_notes
+        run: |
+          cat > release_notes.md << EOF
+          # Terminal Themes - $(date +'%Y%m%d')
+
+          **Commit:** \`${{ steps.vars.outputs.short_sha }}\`
+          **Build:** ${{ steps.vars.outputs.timestamp }}
+
+          ## Individual Downloads
+
+          Choose the archive for your specific terminal emulator or editor:
+
+          ### Terminal Emulators
+          - **iterm2** - iTerm2 (https://iterm2.com/)
+          - **termux** - Termux (https://termux.com/)
+          - **windowsterminal** - Windows Terminal (https://github.com/microsoft/terminal)
+          - **xfce4terminal** - XFCE Terminal (https://docs.xfce.org/apps/xfce4-terminal/)
+
+          ### Editors & Formats
+          - **vim** - Vim (https://www.vim.org/)
+          - **vscode** - Visual Studio Code (https://code.visualstudio.com/)
+          - **yaml** - YAML format color definitions
+
+          ## Complete Archive
+
+          The \`all-terminal-themes\` archives contain all supported formats in a single download.
+
+          ## Installation
+
+          See the README for detailed installation instructions.
+
+          ---
+
+          **📅 Generated:** $(date '+%Y-%m-%d %H:%M:%S UTC')
+          **🔗 Commit:** ${{ github.sha }}
+          EOF
+
+          {
+            echo 'notes<<EOF'
+            cat release_notes.md
+            echo EOF
+          } >> $GITHUB_OUTPUT
+
+      - name: Create GitHub Release
+        if: steps.changes.outputs.changed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.vars.outputs.tag_name }}
+          name: ${{ steps.vars.outputs.release_name }}
+          body: ${{ steps.release_notes.outputs.notes }}
+          files: releases/*
+          draft: false
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload release summary
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          echo "## 🎉 Auto-Release Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Tag:** \`${{ steps.vars.outputs.tag_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Release:** ${{ steps.vars.outputs.release_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** \`${{ steps.vars.outputs.short_sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 📦 Archives Created:" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Archive | Size | Type |" >> $GITHUB_STEP_SUMMARY
+          echo "|---------|------|------|" >> $GITHUB_STEP_SUMMARY
+
+          for file in releases/*; do
+            if [ -f "$file" ]; then
+              filename=$(basename "$file")
+              size=$(ls -lh "$file" | awk '{print $5}')
+              if [[ "$filename" == *".tgz" ]]; then
+                filetype="tar.gz"
+              else
+                filetype="7z"
+              fi
+              echo "| $filename | $size | $filetype |" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### 🔗 Release Links" >> $GITHUB_STEP_SUMMARY
+          echo "- **Release Page:** View Release" >> $GITHUB_STEP_SUMMARY
+          echo "- **Latest Release:** Always Latest" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Auto-release completed successfully!**" >> $GITHUB_STEP_SUMMARY
