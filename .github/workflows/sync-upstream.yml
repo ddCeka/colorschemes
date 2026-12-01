@@ -27,6 +27,17 @@ jobs:
         run: |
           git checkout upstream/master -- schemes yaml requirements.txt
 
+          # Strip flag emojis from filenames in schemes/ and yaml/
+          python3 -c '
+          import pathlib, re
+          flag_re = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+          for folder in ("schemes", "yaml"):
+              for p in pathlib.Path(folder).iterdir():
+                  if flag_re.search(p.name):
+                      clean_name = " ".join(flag_re.sub("", p.name).split())
+                      p.rename(p.with_name(clean_name))
+          '
+
           # Preserve custom tools/gen.py
           cp tools/gen.py /tmp/gen.py.custom
           git checkout upstream/master -- tools
