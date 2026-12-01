@@ -49,6 +49,7 @@ import dataclasses
 import json
 import os
 import pathlib
+import re
 import shutil
 import sys
 
@@ -68,6 +69,14 @@ TEMPLATES_PATH = TOOLS_PATH / "templates"
 REPO_PATH = pathlib.Path(__file__).parent.parent
 ITERM_SCHEMES_PATH = REPO_PATH / "schemes"
 YAML_SCHEMES_PATH = REPO_PATH / "yaml"
+
+FLAG_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+
+
+def normalize_scheme_name(name: str) -> str:
+    """Strip flag emojis and collapse extra whitespace from scheme names."""
+    cleaned = FLAG_EMOJI_RE.sub("", name)
+    return " ".join(cleaned.split())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -381,12 +390,12 @@ def read_itermcolors_file(iterm_path: pathlib.Path) -> Theme:
         colors_dict[color_name] = Color.from_iterm_color_dict(color_data)
 
     apply_fallback_colors(colors_dict)
-    name = iterm_path.stem
+    name = normalize_scheme_name(iterm_path.stem)
     adjust_colors_for_wcag(colors_dict, name)
 
     return Theme(
         source_path=iterm_path,
-        name=iterm_path.stem,
+        name=name,
         colors=colors_dict,
     )
 
@@ -470,6 +479,7 @@ def read_yaml_file(yaml_file_path: pathlib.Path) -> Theme:
         else:
             print(f"{yaml_file_path}: Unknown key {key!r} with value {value!r}", file=sys.stderr)
 
+    name = normalize_scheme_name(name)
     apply_fallback_colors(colors_dict)
 
     if wcag_adjust:
@@ -493,7 +503,8 @@ def generate_from_template(
     t = jinja_env.get_template(template_name)
     template_name, template_ext = os.path.splitext(template_name)
 
-    for name, scheme in schemes.items():
+    for _, scheme in schemes.items():
+        name = scheme.name
         try:
             if scheme.source_path.suffix == ".itermcolors" == template_ext == ".itermcolors":
                 # Special case: don't overwrite the original iTerm scheme a regeneration of itself.
@@ -516,7 +527,7 @@ def generate_from_template(
 
 def generate_jsonl(out_dir: pathlib.Path, themes: dict[str, Theme]) -> None:
     with (out_dir / "schemes.jsonl").open("w", encoding="utf-8") as outf:
-        for name, theme in sorted(themes.items()):
+        for _, theme in sorted(themes.items(), key=lambda item: item[1].name):
             data = json.dumps(theme, sort_keys=True, ensure_ascii=False, default=lambda o: o.to_dict())
             outf.write(data + "\n")
 
@@ -567,11 +578,11 @@ def main() -> None:
     scheme_arg = arguments.scheme
     schemes = {}
     for iterm_scheme in rich.progress.track(ITERM_SCHEMES_PATH.glob("*.itermcolors"), description="Reading iTerm schemes"):
-        name = iterm_scheme.stem
-        if scheme_arg is None or name in scheme_arg:
+        stem = iterm_scheme.stem
+        if scheme_arg is None or stem in scheme_arg:
             try:
                 theme = read_itermcolors_file(iterm_scheme)
-                schemes[theme.name] = theme
+                schemes[stem] = theme
             except Exception as exc:
                 print(f"\n[ERROR] Failed reading iTerm scheme '{iterm_scheme}': {exc}", file=sys.stderr, flush=True)
                 raise
@@ -579,11 +590,11 @@ def main() -> None:
     # Note: we read iTerm schemes first, then _overwrite_ with the YAML schemes.
 
     for yml_scheme in rich.progress.track(YAML_SCHEMES_PATH.glob("*.yml"), description="Reading YAML schemes"):
-        name = yml_scheme.stem
-        if scheme_arg is None or name in scheme_arg:
+        stem = yml_scheme.stem
+        if scheme_arg is None or stem in scheme_arg:
             try:
                 theme = read_yaml_file(yml_scheme)
-                schemes[theme.name] = theme
+                schemes[stem] = theme
             except Exception as exc:
                 print(f"\n[ERROR] Failed reading YAML scheme '{yml_scheme}': {exc}", file=sys.stderr, flush=True)
                 raise
@@ -595,9 +606,9 @@ def main() -> None:
 
     if arguments.redistributable:
         licenses = load_licenses()
-        skipped = sorted(name for name in schemes if not is_redistributable(licenses.get(name)))
-        for name in skipped:
-            del schemes[name]
+        skipped = sorted(stem for stem, theme in schemes.items() if not is_redistributable(licenses.get(theme.name)))
+        for stem in skipped:
+            del schemes[stem]
         print(f"Skipped {len(skipped)} scheme(s) without a redistributable licence", file=sys.stderr)
 
     if not schemes:
