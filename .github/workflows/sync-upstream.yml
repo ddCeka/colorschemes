@@ -3,7 +3,8 @@ name: Sync Upstream Color Schemes
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 12 * * 1" # Run every Monday at 12:00 UTC
+    # 09:00 AM UTC+7
+    - cron: '0 2 * * *'
 
 permissions:
   contents: write
