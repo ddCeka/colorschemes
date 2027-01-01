@@ -62,6 +62,6 @@ jobs:
           python gen.py -t termux vim vscode windowsterminal xfce4terminal
 
       - name: Commit and push synced changes
-        uses: stefanzweifel/git-auto-commit-action@v6
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "Sync upstream color schemes and regenerate themes"

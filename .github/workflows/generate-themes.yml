@@ -38,6 +38,6 @@ jobs:
           python gen.py -t termux vim vscode windowsterminal xfce4terminal
 
       - name: Commit and push changes
-        uses: stefanzweifel/git-auto-commit-action@v6
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "Auto-generate color schemes"
